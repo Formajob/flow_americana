@@ -1,0 +1,34 @@
+FLOW AMERICANA — LANCEMENT EN LOCAL (sans login)
+================================================
+
+PRÉREQUIS : Node.js 18+ installé (node -v pour vérifier).
+
+DÉMARRAGE PROPRE (important si vous testez une nouvelle version
+par-dessus une ancienne) :
+1. Arrêtez l'ancien serveur : Ctrl+C dans son terminal.
+2. Supprimez les caches de l'ancienne version :
+   - macOS / Linux :  rm -rf .next node_modules
+   - Windows (PowerShell) :
+       Remove-Item -Recurse -Force .next -ErrorAction SilentlyContinue
+       Remove-Item -Recurse -Force node_modules -ErrorAction SilentlyContinue
+3. Relancez :
+       npm install
+       npm run dev
+4. Ouvrez http://localhost:3000/admin
+   (la racine / arrive aussi directement sur le tableau de bord —
+   il n'y a plus de page de connexion).
+
+ACCÈS : aucun e-mail ni mot de passe. L'app s'ouvre directement
+sur le tableau de bord. Menu : Tableau de bord → Importation →
+Analyse → Contrôle → Rapports.
+
+MODE DÉMO : sans fichier .env, les données restent dans le
+navigateur (localStorage), commande « Retours décembre 2026 »
+déjà chargée. Ne définissez PAS les variables Supabase de la
+base externe tant que les tables Americana ne sont pas explicitement mises en place.
+
+EN CAS D'ERREUR « ERR_TOO_MANY_REDIRECTS » :
+C'est un ancien cache (.next ou ancien serveur non arrêté) qui
+mélange l'ancienne page login et la nouvelle racine.
+Refaites les étapes 1-3 ci-dessus, puis Ctrl+F5 dans le navigateur
+(ou navigation privée).
