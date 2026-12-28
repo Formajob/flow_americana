@@ -158,12 +158,12 @@ export default function ControlePage() {
         <article className="g-kpi g-glass g-rise">
           <div className="g-kpi-top"><span className="g-kpi-ico" /></div>
           <b className="g-value g-num">{traitees.length.toLocaleString('fr-FR')}</b>
-          <span className="g-label">Déjà traitées</span>
+          <span className="g-label">Déjà décidées (Omar inclus)</span>
         </article>
         <article className="g-kpi g-glass g-rise">
           <div className="g-kpi-top"><span className="g-kpi-ico" /></div>
-          <b className="g-value g-num" style={{ color: synthese.montantEnAnomalie !== 0 ? 'var(--g-bad)' : 'var(--g-ok)' }}>{synthese.montantEnAnomalie.toLocaleString('fr-FR')} MAD</b>
-          <span className="g-label">Montant en anomalie (à décider)</span>
+          <b className="g-value g-num" style={{ color: synthese.montantADecider !== 0 ? 'var(--g-bad)' : 'var(--g-ok)' }}>{synthese.montantADecider.toLocaleString('fr-FR')} MAD</b>
+          <span className="g-label">Montant à décider (anomalies SDM)</span>
         </article>
       </section>
 

@@ -26,45 +26,76 @@ export interface Groupe {
 
 const ORDRE: Record<Confiance, number> = { REGLE: 0, PROBABLE: 1, A_VALIDER: 2, INFO: 3 };
 
+/**
+ * Ligne DÉJÀ DÉCIDÉE par Omar dans le fichier assemblé : preuve absente ou
+ * non conforme → montant attendu 0 (non remboursable), sans validation à
+ * redemander en Contrôle. Même précédence que `montantAttendu` :
+ * conformité « Yes » prime sur une preuve « Indispo » incohérente.
+ */
+export function ligneDecideeOmar(l: { conformite?: string | null; preuve?: string | null }): boolean {
+  if (l.conformite === 'No' || l.conformite === 'N/A') return true;
+  return l.preuve === 'Indispo' && l.conformite !== 'Yes';
+}
+
+/**
+ * Anomalie décidée d'office (traitée sans action en Contrôle) :
+ * - R01/R02/R03 reflètent directement le verdict d'Omar (preuve) ;
+ * - R04/R05 sur une ligne déjà décidée Omar : le montant est déjà à 0,
+ *   l'écart SDM ne change rien à la décision monétaire.
+ * R06 (réclamation à relancer) et R07 (téléphone) restent à traiter.
+ */
+export function estDecideeOmar(a: Anomaly): boolean {
+  if (a.regle === 'R01' || a.regle === 'R02' || a.regle === 'R03') return true;
+  if (a.regle === 'R04' || a.regle === 'R05') return ligneDecideeOmar(a);
+  return false;
+}
+
 export function estTraitee(a: Anomaly, decisions: Record<string, DecisionLite>): boolean {
+  if (estDecideeOmar(a)) return true;
   const d = decisions[a.id];
   return !!d && d.statut !== 'ouvert';
 }
 
-/** Anomalies sur lesquelles l'utilisateur doit agir (ni info, ni alerte globale, ni déjà traitée). */
+/** Anomalies sur lesquelles l'utilisateur doit agir (ni info, ni alerte globale, ni déjà traitée, ni décidée par Omar). */
 export function aTraiter(anomalies: Anomaly[], decisions: Record<string, DecisionLite>): Anomaly[] {
   return anomalies.filter((a) => a.scope === 'ligne' && a.confiance !== 'INFO' && !estTraitee(a, decisions));
 }
 
 /**
- * Synthèse monétaire DISJOINTE pour les cartes du haut.
- * - `montantEnAnomalie` : somme du montant DÉCLARÉ des lignes DISTINCTES ayant
- *   au moins une anomalie monétaire ouverte (impact ≠ 0 : R01–R05).
- *   Une ligne signalée par 2 règles (ex. R02 + R04) n'est comptée qu'UNE fois.
- * - `montantBienGere` : somme du montant ATTENDU des lignes sans anomalie
- *   monétaire ouverte (les anomalies à impact 0 — R06/R07 — ne retirent pas
- *   la ligne des « bien gérées » sur le plan monétaire).
- * - `montantNonRemboursableHorsAnomalie` : déclaré − attendu sur les lignes
- *   hors anomalie monétaire (preuve non conforme/absente déjà exclue).
- * Identité : déclaré total = bien géré + en anomalie + non remboursable hors anomalie.
+ * Synthèse monétaire en 3 MASSES DISJOINTES (cartes du haut) — chaque ligne
+ * est comptée une seule fois, dans exactement une masse :
+ * ① `montantBienGere` : lignes ni décidées Omar ni en anomalie monétaire
+ *    ouverte — montant ATTENDU (remboursable acquis).
+ * ② `montantDecideOmar` : lignes décidées par Omar (preuve absente/non
+ *    conforme → attendu 0) — montant DÉCLARÉ retenu, déjà non remboursable.
+ * ③ `montantADecider` : lignes non décidées Omar avec anomalie monétaire
+ *    ouverte (SDM Closed/introuvable sur une ligne conforme) — montant
+ *    DÉCLARÉ distinct, en attente de décision Contrôle.
+ * Identité : déclaré total = ① + ② + ③.
  */
 export function syntheseMontants(lignes: PavaRow[], ouvertes: Anomaly[]) {
   const ids = new Set(ouvertes.filter((a) => a.impact !== 0).map((a) => a.ligne_id || a.id));
-  let montantEnAnomalie = 0;
   let montantBienGere = 0;
-  let montantNonRemboursableHorsAnomalie = 0;
+  let montantDecideOmar = 0;
+  let montantADecider = 0;
+  let nbBienGerees = 0;
+  let nbDecideOmar = 0;
+  let nbADecider = 0;
   for (const l of lignes) {
     if (l.ligne_total) continue;
     const declare = l.paiement_pav ?? 0;
-    const attendu = l.montant_attendu ?? declare;
-    if (ids.has(l.ligne_id)) {
-      montantEnAnomalie += declare;
+    if (ligneDecideeOmar(l)) {
+      montantDecideOmar += declare;
+      nbDecideOmar += 1;
+    } else if (ids.has(l.ligne_id)) {
+      montantADecider += declare;
+      nbADecider += 1;
     } else {
-      montantBienGere += attendu;
-      montantNonRemboursableHorsAnomalie += declare - attendu;
+      montantBienGere += l.montant_attendu ?? declare;
+      nbBienGerees += 1;
     }
   }
-  return { montantEnAnomalie, montantBienGere, montantNonRemboursableHorsAnomalie, idsLinesEnAnomalie: ids.size };
+  return { montantBienGere, montantDecideOmar, montantADecider, nbBienGerees, nbDecideOmar, nbADecider };
 }
 
 /** Nombre de LIGNES distinctes concernées (une ligne signalée par 2 règles ne compte qu'une fois). */

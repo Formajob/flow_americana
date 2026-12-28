@@ -8,7 +8,7 @@
 
 import { useMemo, useRef, useState } from 'react';
 import type { Anomaly, PavaRow } from '@/lib/pava/types';
-import { libelleFix, estTraitee, type DecisionLite, type Groupe } from '@/lib/pava/groupes';
+import { libelleFix, estDecideeOmar, estTraitee, type DecisionLite, type Groupe } from '@/lib/pava/groupes';
 
 const PAR_PAGE = 25;
 
@@ -51,6 +51,7 @@ export default function GroupeAnomalies({ groupe, items, mode, decisions, rows, 
   const cible = choisies.length > 0 ? choisies : filtrees; // sans sélection : tout ce que le filtre montre
   const portee = choisies.length > 0 ? `${choisies.length} sélectionnée(s)` : q.trim() ? `${filtrees.length} filtrée(s)` : `les ${items.length}`;
   const cibleFixable = cible.filter((a) => a.fix);
+  const cibleRouvrable = cible.filter((a) => !estDecideeOmar(a));
   const impact = items.reduce((s, a) => s + a.impact, 0);
 
   const ignorer = () => {
@@ -140,8 +141,12 @@ export default function GroupeAnomalies({ groupe, items, mode, decisions, rows, 
         </div>
       )}
       {mode === 'traitees' && (
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button type="button" className="g-btn g-btn--ghost g-btn--sm" disabled={occupe} onClick={() => onRouvrir(cible)}>Rouvrir {choisies.length ? `(${choisies.length})` : 'tout'}</button>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {cibleRouvrable.length > 0 ? (
+            <button type="button" className="g-btn g-btn--ghost g-btn--sm" disabled={occupe} onClick={() => onRouvrir(cibleRouvrable)}>Rouvrir ({cibleRouvrable.length})</button>
+          ) : (
+            <span style={{ fontSize: 12.5, color: 'var(--g-muted)' }}>Décidées par Omar (preuve) — pour rouvrir, modifiez le verdict de la ligne.</span>
+          )}
         </div>
       )}
 
@@ -182,7 +187,11 @@ export default function GroupeAnomalies({ groupe, items, mode, decisions, rows, 
                       <td style={{ textAlign: 'right' }}>{r?.montant_attendu ?? '—'}</td>
                       <td style={{ fontSize: 12 }}>
                         {a.explication}
-                        {estTraitee(a, decisions) && d && <div style={{ fontSize: 11, color: 'var(--g-muted)' }}><b>{d.statut}</b>{d.commentaire ? ` — ${d.commentaire}` : ''}</div>}
+                        {estDecideeOmar(a) ? (
+                          <div style={{ fontSize: 11, color: 'var(--g-muted)' }}><b>décidé Omar</b> — preuve non conforme/absente (fichier assemblé)</div>
+                        ) : estTraitee(a, decisions) && d ? (
+                          <div style={{ fontSize: 11, color: 'var(--g-muted)' }}><b>{d.statut}</b>{d.commentaire ? ` — ${d.commentaire}` : ''}</div>
+                        ) : null}
                       </td>
                       <td style={{ textAlign: 'right' }}><b style={{ color: a.impact < 0 ? 'var(--g-bad)' : a.impact > 0 ? 'var(--g-ok)' : undefined }}>{fmt(a.impact)}</b></td>
                       <td>{a.scope === 'ligne' && <button type="button" className="g-btn g-btn--ghost g-btn--sm" onClick={() => onEditer(a)}>Modifier</button>}</td>

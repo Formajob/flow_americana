@@ -11,7 +11,7 @@ import Link from 'next/link';
 import CarteChargement from '@/components/pava/CarteChargement';
 import { getPavaState, subscribePava, setActiveCommande, addHistorique, addVersion, setEtapeCommande } from '@/lib/pava-store';
 import { runEngine, depuisDemo, historiqueVersRows } from '@/lib/pava/engine';
-import { aTraiter, estTraitee, grouper, lignesDistinctes, syntheseMontants } from '@/lib/pava/groupes';
+import { aTraiter, estDecideeOmar, estTraitee, grouper, lignesDistinctes, syntheseMontants } from '@/lib/pava/groupes';
 
 export default function AnalysePage() {
   const snap = useSyncExternalStore(subscribePava, getPavaState, getPavaState);
@@ -68,7 +68,7 @@ export default function AnalysePage() {
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resultat.anomalies.map((a) => ({
         Réf: a.id, Règle: a.regle, Feuille: a.feuille, 'Ligne Excel': a.ligne_excel, CLE_COM: a.cle_com, NO_CLI: a.no_cli,
         Store: a.nom_client || '', Raison: a.raison, Explication: a.explication, Solution: a.solution, 'Impact (MAD)': a.impact,
-        Confiance: a.confiance, Statut: snap.decisions[a.id]?.statut || 'ouvert', Commentaire: snap.decisions[a.id]?.commentaire || '',
+        Confiance: a.confiance, Statut: estDecideeOmar(a) ? 'Décidé Omar' : snap.decisions[a.id]?.statut || 'ouvert', Commentaire: snap.decisions[a.id]?.commentaire || '',
       }))), 'Anomalies');
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resultat.lignes.map((l) => ({
         Période: l.periode, Feuille: l.feuille, 'Ligne Excel': l.ligne_excel, 'Commande Glovo': l.cle_com, NO_CLI: l.no_cli,
@@ -111,9 +111,9 @@ export default function AnalysePage() {
         <>
           <section className="g-kpis">
             <article className="g-kpi g-glass g-rise"><div className="g-kpi-top"><span className="g-kpi-ico" /></div><b className="g-value g-num">{fmt(resultat.totalFacture)} MAD</b><span className="g-label">Total déclaré (Glovo)</span></article>
-            <article className="g-kpi g-glass g-rise"><div className="g-kpi-top"><span className="g-kpi-ico" /></div><b className="g-value g-num">{fmt(synthese.montantBienGere)} MAD</b><span className="g-label">Commandes bien gérées (remboursables)</span></article>
-            <article className="g-kpi g-glass g-rise"><div className="g-kpi-top"><span className="g-kpi-ico" /></div><b className="g-value g-num" style={{ color: ouvertes.length ? 'var(--g-bad)' : undefined }}>{fmt(lignesDistinctes(ouvertes))}</b><span className="g-label">Lignes à traiter</span></article>
-            <article className="g-kpi g-glass g-rise"><div className="g-kpi-top"><span className="g-kpi-ico" /></div><b className="g-value g-num" style={{ color: synthese.montantEnAnomalie !== 0 ? 'var(--g-bad)' : 'var(--g-ok)' }}>{fmt(synthese.montantEnAnomalie)} MAD</b><span className="g-label">Montant en anomalie (à décider)</span></article>
+            <article className="g-kpi g-glass g-rise"><div className="g-kpi-top"><span className="g-kpi-ico" /><span className="g-delta is-ok">{fmt(synthese.nbBienGerees)} lignes</span></div><b className="g-value g-num">{fmt(synthese.montantBienGere)} MAD</b><span className="g-label">Commandes bien gérées (remboursables)</span></article>
+            <article className="g-kpi g-glass g-rise"><div className="g-kpi-top"><span className="g-kpi-ico" /><span className="g-delta">{fmt(synthese.nbDecideOmar)} lignes</span></div><b className="g-value g-num">{fmt(synthese.montantDecideOmar)} MAD</b><span className="g-label">Décidés par Omar (non remboursables)</span></article>
+            <article className="g-kpi g-glass g-rise"><div className="g-kpi-top"><span className="g-kpi-ico" /><span className="g-delta is-warn">{fmt(synthese.nbADecider)} lignes</span></div><b className="g-value g-num" style={{ color: synthese.montantADecider !== 0 ? 'var(--g-bad)' : 'var(--g-ok)' }}>{fmt(synthese.montantADecider)} MAD</b><span className="g-label">À décider (anomalie SDM)</span></article>
           </section>
 
           <section className="g-card g-glass g-rise">

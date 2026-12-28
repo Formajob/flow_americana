@@ -34,6 +34,8 @@ function base(
     scope: 'ligne',
     groupe: `${regle}|${raison}`,
     fix,
+    conformite: row.conformite || '',
+    preuve: row.preuve || '',
   };
 }
 

@@ -114,6 +114,9 @@ export interface Anomaly {
   fix?: FixAction;
   /** Nom du client (affichage dans le tableau de contrôle). */
   nom_client?: string;
+  /** Verdicts Omar de la ligne source (3 masses : décidé Omar vs à décider). */
+  conformite?: string;
+  preuve?: string;
 }
 
 /** Paramètres éditables (section 3 + 4). */
