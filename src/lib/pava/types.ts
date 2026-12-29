@@ -36,6 +36,31 @@ export interface LigneMeta {
   telephone?: string;
   tel_anormal?: boolean;
   collision?: boolean;
+  /** Référence SDM choisie à l'appariement (ID commande SDM) — Problème 1. */
+  sdm_ref?: string;
+}
+
+/**
+ * Ligne du référentiel SDM (extraction Americana brute) — Problème 1.
+ * Conserve uniquement le nécessaire au rapprochement Glovo ↔ SDM.
+ */
+export interface SdmRow {
+  /** ID commande SDM (colonne ID, sinon OrderNumber). */
+  id: string;
+  /** Clé SDM assemblée (colonne Cles) si présente. */
+  cle: string;
+  /** Date de création ISO (yyyy-mm-dd). */
+  date: string | null;
+  /** Jour entier (jours depuis epoch) pour écarts rapides, null si sans date. */
+  jours: number | null;
+  /** Téléphone normalisé 9 chiffres (comparaison), '' si absent. */
+  tel: string;
+  /** Store SDM. */
+  store: string;
+  /** Statut SDM brut (Closed, Canceled, …). */
+  statut: string;
+  /** Total commande SDM (MAD) — preuve d'écart pour les cas douteux. */
+  total: number | null;
 }
 
 /** Une ligne normalisée = une ligne de la facture. */

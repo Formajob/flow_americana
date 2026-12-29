@@ -50,3 +50,21 @@ rôles Analyste/Admin/Directeur, versions numérotées des exports.
 `tsc --noEmit` OK · `next build` OK (routes : /, /admin, /admin/importation,
 /admin/analyse, /admin/regles, /admin/controle, /admin/rapports, /admin/admin).
 Sans login : `/` et `/login` ouvrent directement le tableau de bord.
+
+## Versions
+
+- **Problème 2 (gelée)** : `../versions/flow-americana-probleme2-v1.zip`
+  (voir `../docs/version-probleme2.md`). Entrée = fichier assemblé d'Omar ;
+  aucune page Appariement/Preuves.
+- **Problème 1 + 2 (courante)** : import des extractions brutes Glovo (seuls les
+  `RETURNED_TO_VENDOR` sont gardés) et SDM (référentiel sur la commande).
+  Nouvelle page **Appariement** avant l'Analyse : candidate unique (téléphone
+  identique, ±N jours) = auto (« Exacte »/« J±n ») ; candidates multiples le
+  même jour ou téléphone à 1 chiffre près = douteux à trancher manuellement
+  avec preuves ; aucune = introuvable (recherche manuelle possible).
+  Nouvelle page **Preuves** : Omar saisit présence/conformité + motif si non
+  conforme. Les champs écrits (`preuve`, `conformite`, `motif_conformite`,
+  `sdm_statut`, `methode`, `reclamation`, `sdm_ref`) sont ceux que l'Analyse
+  consommait déjà — moteur R01–R08 et 3 masses inchangés.
+  Validation décembre (bruts rejoués) : 368 certaines + 31 probables auto,
+  89 douteuses, 73 introuvables (total Omar : 73).

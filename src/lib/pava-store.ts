@@ -15,7 +15,7 @@
  * les pages n'ont pas à savoir lequel est actif.
  */
 
-import type { PavaParams } from './pava/types';
+import type { PavaParams, SdmRow } from './pava/types';
 import type { LigneMeta } from './pava/types';
 import type { StatsCommande } from './pava/stats';
 import { DEFAULT_PARAMS } from './pava/types';
@@ -96,6 +96,8 @@ export interface Commande {
   synthese?: { quantite: number | null; montant: number | null } | null;
   /** Index compact des renouvellements des AUTRES commandes (règle R03). */
   renouvellements?: Array<{ periode: string; noCli: string; codeService: string; feuille: string; ligneExcel: number }>;
+  /** Référentiel SDM importé (extraction Americana brute) pour l'appariement — Problème 1. */
+  sdm?: SdmRow[];
 }
 
 export interface PavaState {
@@ -120,6 +122,10 @@ export interface PavaState {
   erreur?: string;
   /** Progression d'un import en lots : « 3/12 », pour l'affichage. */
   progression?: { fait: number; total: number } | null;
+  /** Référentiel SDM de la commande active (extraction brute, page Appariement). */
+  sdm: SdmRow[];
+  /** Dernière extraction SDM importée, en attente d'une commande Glovo (import dans n'importe quel ordre). */
+  sdmEnAttente: SdmRow[];
 }
 
 const KEY = 'flow-americana-v1';
@@ -284,7 +290,7 @@ function defaultState(): PavaState {
     fichiers: [], params: DEFAULT_PARAMS, decisions: {},
     statutFacture: { '2026-12': 'en_cours' },
     commandes, activeCommandeId: 'cmd-dec-2026', nomCommande: 'Retours décembre 2026',
-    com: [], synthese: null, renouvellements: [],
+    com: [], synthese: null, renouvellements: [], sdm: [], sdmEnAttente: [],
   };
 }
 
@@ -305,6 +311,8 @@ function load(): PavaState {
         decisions: parsed.decisions || {},
         statutFacture: parsed.statutFacture || { '2026-12': 'en_cours' },
         commandes: parsed.commandes || def.commandes,
+        sdm: parsed.sdm || [],
+        sdmEnAttente: parsed.sdmEnAttente || [],
         activeCommandeId: parsed.activeCommandeId || def.activeCommandeId,
         nomCommande: parsed.nomCommande || def.nomCommande,
       };
@@ -324,7 +332,7 @@ function save(s: PavaState) {
 function syncActive(s: PavaState): PavaState {
   const commandes = s.commandes.map((c) =>
     c.id === s.activeCommandeId
-      ? { ...c, lignes: s.lignes, fichiers: s.fichiers, decisions: s.decisions, nom: s.nomCommande }
+      ? { ...c, lignes: s.lignes, fichiers: s.fichiers, decisions: s.decisions, nom: s.nomCommande, sdm: s.sdm }
       : c
   );
   return { ...s, commandes };
@@ -372,7 +380,7 @@ function etatVide(enChargement = false): PavaState {
         role: 'admin', mois: '', lignes: [], rules: DEFAULT_RULES,
         fichiers: [], params: DEFAULT_PARAMS, decisions: {}, statutFacture: {},
         commandes: [], activeCommandeId: '', nomCommande: '',
-        com: [], synthese: null, renouvellements: [],
+        com: [], synthese: null, renouvellements: [], sdm: [], sdmEnAttente: [],
         enChargement: true, erreur: err,
       };
     }
@@ -382,7 +390,7 @@ function etatVide(enChargement = false): PavaState {
     role: 'admin', mois: '', lignes: [], rules: DEFAULT_RULES,
     fichiers: [], params: DEFAULT_PARAMS, decisions: {}, statutFacture: {},
     commandes: [], activeCommandeId: '', nomCommande: '',
-    com: [], synthese: null, renouvellements: [],
+    com: [], synthese: null, renouvellements: [], sdm: [], sdmEnAttente: [],
     enChargement: false, erreur: dbErreur || undefined,
   };
 }
@@ -391,7 +399,7 @@ function etatDb(): PavaState {
   return dbState || etatVide(true);
 }
 
-function assembler(commandes: Commande[], params: PavaParams): PavaState {
+function assembler(commandes: Commande[], params: PavaParams, sdmEnAttenteArg: SdmRow[] = dbState?.sdmEnAttente || []): PavaState {
   const p = lirePrefs();
   const active = commandes.find((c) => c.id === p.activeCommandeId) || commandes[commandes.length - 1] || null;
   const statutFacture: Record<string, string> = {};
@@ -411,6 +419,8 @@ function assembler(commandes: Commande[], params: PavaParams): PavaState {
     com: active?.com || [],
     synthese: active?.synthese || null,
     renouvellements: active?.renouvellements || [],
+    sdm: active?.sdm || [],
+    sdmEnAttente: sdmEnAttenteArg,
     erreur: dbErreur || undefined,
     progression: dbProgression,
   };
@@ -953,16 +963,18 @@ export function addImportedFile(fichier: ImportedFile, nouvelles: PavaLigne[], r
   const s = load();
   const fichiers = [fichier, ...s.fichiers];
   const lignes = [...s.lignes, ...nouvelles];
+  const sdmAttache = s.sdmEnAttente?.length ? s.sdmEnAttente : undefined;
   const commandes = s.commandes.map((c) => c.id === s.activeCommandeId
     ? {
         ...c,
         fichiers,
         lignes,
+        sdm: c.sdm?.length ? c.sdm : sdmAttache,
         historique: [...c.historique, { date: new Date().toISOString(), action: `Fichier importé : ${fichier.nom}` }],
         etape: 'analyse',
       }
     : c);
-  save({ ...s, fichiers, lignes, commandes });
+  save({ ...s, fichiers, lignes, commandes, sdm: sdmAttache ?? s.sdm });
   return true;
 }
 
@@ -986,6 +998,23 @@ export function corrigerLignesBulk(items: CorrectionLigne[]): Promise<boolean> |
   const s = load();
   const parId = new Map(items.map((i) => [i.id, i]));
   save({ ...s, lignes: appliquerCorrections(s.lignes, parId) });
+  return true;
+}
+
+/**
+ * Enregistre (ou remplace) le référentiel SDM de la commande active —
+ * extraction Americana brute importée pour l'appariement (Problème 1).
+ * Mode base : conservé en session (pas encore de table dédiée).
+ */
+export function setExtractionSdm(rows: SdmRow[]): Promise<boolean> | boolean {
+  if (DB_MODE) {
+    const s = etatDb();
+    dbState = assembler(s.commandes.map((c) => (c.id === s.activeCommandeId ? { ...c, sdm: rows } : c)), s.params, rows);
+    emit();
+    return true;
+  }
+  const s = load();
+  save(syncActive({ ...s, sdm: rows, sdmEnAttente: rows }));
   return true;
 }
 

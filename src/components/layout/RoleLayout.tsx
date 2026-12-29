@@ -42,14 +42,7 @@ export default function RoleLayout({ children }: { children?: ReactNode }) {
               color: '#991b1b', fontSize: 13, lineHeight: 1.5,
             }}
           >
-            <b>⚠ Mode local — les données restent sur ce poste.</b>
-            <span>
-              Elles restent dans ce navigateur (localStorage). Pour utiliser éventuellement Supabase : créez
-              <b> .env.local </b> à la racine du projet (à côté de package.json) avec
-              <b> NEXT_PUBLIC_SUPABASE_URL </b> et <b> SUPABASE_SERVICE_ROLE_KEY</b>, puis relancez
-              <b> npm run dev</b>. Vérifiez aussi que le fichier ne s&apos;appelle pas « .env.local.txt » (Windows) et
-              testez <b>/api/americana/state</b> : il doit renvoyer <b>{'{"commandes":[…]}'}</b> et non une erreur.
-            </span>
+            <b>⚠ Mode local — les données sont gérées localement, dans ce navigateur.</b>
           </div>
         )}
         <BarreChargement />

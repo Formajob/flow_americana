@@ -8,9 +8,10 @@
 
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
-import { getPavaState, subscribePava, addImportedFile, createCommande, addHistorique, addVersion, type PavaLigne } from '@/lib/pava-store';
+import { getPavaState, subscribePava, addImportedFile, createCommande, setActiveCommande, setExtractionSdm, addHistorique, addVersion, type PavaLigne } from '@/lib/pava-store';
 import { detecterFeuille, normaliserLigne, ligneDepuisRow, type FeuilleDetectee } from '@/lib/pava/normalize';
 import { montantAttendu } from '@/lib/pava/price-plan';
+import { lignesSdmDepuisExcel } from '@/lib/pava/appariement';
 
 function fmt(n: number) {
   return Number(n || 0).toLocaleString('fr-FR');
@@ -45,6 +46,14 @@ export default function ImportationPage() {
       const XLSX = await import('xlsx');
       const buf = await f.arrayBuffer();
       const wb = XLSX.read(buf, { type: 'array' });
+      // Classeur assemblé d'Omar ? (onglet retours + preuve/conformité) :
+      // ses annexes brutes restent alors ignorées (pas de double import).
+      const aAssemble = wb.SheetNames.some((nm) => {
+        if (!/returned order/i.test(nm)) return false;
+        const tetes = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[nm], { header: 1, defval: '', range: { s: { r: 0, c: 0 }, e: { r: 16, c: 40 } } });
+        const cols = new Set(tetes.flat().map((c) => String(c ?? '').toLowerCase().trim()));
+        return cols.has('preuve') && cols.has('conformite');
+      });
       const feuilles: FeuillePrete[] = [];
       for (const nomFeuille of wb.SheetNames) {
         const ws = wb.Sheets[nomFeuille];
@@ -71,7 +80,7 @@ export default function ImportationPage() {
         const colonnes = entetes;
         // Échantillon de lignes : la détection par contenu (feuille renommée)
         // s'appuie sur les colonnes ET les valeurs.
-        const detectee = detecterFeuille(nomFeuille, colonnes, rows.slice(0, 50), f.name);
+        const detectee = detecterFeuille(nomFeuille, colonnes, rows.slice(0, 50), f.name, aAssemble);
         // Feuilles de référence (Price Plan, synthèse, COM, inconnues) : jamais
         // des lignes facturables → décochées et verrouillées à l'import.
         const coche = !detectee.ignorer;
@@ -168,9 +177,11 @@ export default function ImportationPage() {
     let lignesTotales = 0;
     for (const feuille of pending.feuilles) {
       if (feuille.detectee.ignorer || !feuille.coche) continue;
+      if (feuille.detectee.extraction === 'sdm') continue; // référentiel d'appariement, pas des lignes
       for (let i = 0; i < feuille.rows.length; i++) {
         const norm = normaliserLigne(feuille.rows[i], feuille.detectee, feuille.ligneDepart + i, pending.mois);
         if (norm.ligne_total) { lignesTotales++; continue; }
+        if (feuille.detectee.extraction === 'glovo' && norm.statut !== 'RETURNED_TO_VENDOR') continue;
         if (filtreMois && pending.mois && norm.mois_compl && norm.mois_compl !== pending.mois) { lignesHorsPeriode++; continue; }
         lignesPotentielles++;
       }
@@ -187,6 +198,7 @@ export default function ImportationPage() {
     }
 
     setMessage('Création de la commande…');
+    const ancienActif = snap.activeCommandeId;
     const cree = await createCommande(pending.nomCommande.trim(), pending.mois);
     if (!cree) {
       setMessage(snap.erreur || 'Création impossible. Vérifiez la période et le nom de la commande.');
@@ -198,6 +210,8 @@ export default function ImportationPage() {
     const ignorees: string[] = [];
     let horsMois = 0;
     let ecartesStatut = 0;
+    let ecartesHorsRetour = 0;
+    const sdmBrutes: Record<string, unknown>[] = [];
     const parStatutEcart: Record<string, number> = {};
     let compteur = 1;
 
@@ -208,6 +222,7 @@ export default function ImportationPage() {
       }
       if (!f.coche) continue;
       feuilles.push(`${f.nom} (${f.detectee.format}/${f.detectee.nature})`);
+      if (f.detectee.extraction === 'sdm') { sdmBrutes.push(...f.rows); continue; }
       for (let i = 0; i < f.rows.length; i++) {
         const norm = normaliserLigne(f.rows[i], f.detectee, f.ligneDepart + i, pending.mois);
         if (norm.ligne_total) continue;
@@ -220,6 +235,8 @@ export default function ImportationPage() {
           parStatutEcart[norm.statut] = (parStatutEcart[norm.statut] || 0) + 1;
           continue;
         }
+        // Extraction Glovo brute : seuls les retours au store relèvent du contrôle.
+        if (f.detectee.extraction === 'glovo' && norm.statut !== 'RETURNED_TO_VENDOR') { ecartesHorsRetour++; continue; }
         // Filtre mensuel : un export annuel importé dans une commande mensuelle
         // ne garde que les lignes complétées ce mois-là (sans date : conservées).
         if (filtreMois && pending.mois && norm.mois_compl && norm.mois_compl !== pending.mois) { horsMois++; continue; }
@@ -239,6 +256,16 @@ export default function ImportationPage() {
       }
     }
     if (nouvelles.length === 0) {
+      if (sdmBrutes.length > 0) {
+        // Fichier SDM seul : rattacher le référentiel à la commande Glovo existante.
+        const rowsSdm = lignesSdmDepuisExcel(sdmBrutes);
+        if (ancienActif) await setActiveCommande(ancienActif);
+        await setExtractionSdm(rowsSdm);
+        setChargement(false);
+        setPending(null);
+        setMessage(`Extraction SDM enregistrée : ${rowsSdm.length.toLocaleString('fr-FR')} commandes prêtes pour l'appariement. Importez maintenant l'extraction Glovo (retours), puis ouvrez la page Appariement.`);
+        return;
+      }
       setMessage('Aucune ligne exploitable dans les feuilles cochées.');
       return;
     }
@@ -258,6 +285,12 @@ export default function ImportationPage() {
     );
     setChargement(false);
     setPending(null);
+    let nbSdm = 0;
+    if (ok && sdmBrutes.length > 0) {
+      const rowsSdm = lignesSdmDepuisExcel(sdmBrutes);
+      nbSdm = rowsSdm.length;
+      await setExtractionSdm(rowsSdm);
+    }
     if (ok) {
       const detailStatuts = Object.entries(parStatutEcart)
         .map(([s2, n2]) => `${n2.toLocaleString('fr-FR')} ${s2.toLowerCase()}`)
@@ -267,7 +300,9 @@ export default function ImportationPage() {
         (ecartesStatut ? ` Écartées (statuts non retenus : ${detailStatuts}).` : '') +
         (horsMois ? ` ${horsMois.toLocaleString('fr-FR')} ligne(s) hors mois ${pending.mois} ignorée(s).` : '') +
         (ignorees.length ? ` Feuilles ignorées : ${ignorees.join(', ')}.` : '') +
-        ' Passez à l’Analyse.'
+        (ecartesHorsRetour ? ` ${ecartesHorsRetour.toLocaleString('fr-FR')} commande(s) Glovo non retournée(s) écartée(s).` : '') +
+        (nbSdm ? ` Extraction SDM : ${nbSdm.toLocaleString('fr-FR')} commandes enregistrées pour l'appariement.` : '') +
+        (pending.feuilles.some((f) => f.detectee.extraction === 'glovo') ? ' Passez à l’Appariement.' : ' Passez à l’Analyse.')
       );
     } else {
       setMessage(snap.erreur || 'Enregistrement impossible — réessayez.');
@@ -319,7 +354,7 @@ export default function ImportationPage() {
         <div>
           <div className="g-kicker"><i /> KFC · Americana</div>
           <h1>Importation</h1>
-
+          <p className="g-lead">Importez ici l’extraction Glovo et/ou l’extraction SDM (feuilles détectées automatiquement, dans n’importe quel ordre) — tout se traite ensuite en Appariement, sans réimport.</p>
         </div>
         <div className="g-tools">
           <Link className="g-btn" href="/admin/analyse">Passer à l&apos;Analyse</Link>

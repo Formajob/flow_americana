@@ -15,6 +15,8 @@ export interface FeuilleDetectee {
   avertissement?: string;
   /** Vrai = feuille de référence (Price Plan, synthèse, COM) : jamais importée comme lignes facturables. */
   ignorer?: boolean;
+  /** Extraction brute reconnue (Problème 1) : Glovo brut ou SDM — jamais quand le classeur contient déjà l'onglet assemblé. */
+  extraction?: 'glovo' | 'sdm';
 }
 
 function norm(s: string) {
@@ -35,6 +37,9 @@ export function detecterFeuille(
    *  même quand ses feuilles s'appellent AJOUT / Data Renouvellement (elles
    *  reprennent les lignes de la facture du mois → double facturation). */
   nomFichier = '',
+  /** Vrai si le classeur contient déjà l'onglet « DATA returned order » assemblé :
+   *  ses annexes brutes restent alors ignorées (pas de double import). */
+  assemblesPresent = false,
 ): FeuilleDetectee {
   const n = norm(nom);
   const fichier = norm(nomFichier);
@@ -59,6 +64,22 @@ export function detecterFeuille(
     (ensemble.has('preuve') || ensemble.has('conformite') || ensemble.has('statut sdm'));
   if (estRetoursNom || estRetoursContenu) {
     return { nom, format: 'VL', nature: 'AJOUT', colonnes, avertissement: 'Retours assemblés (Glovo ↔ SDM) : importée comme contrôle de remboursements.' };
+  }
+  // ── Problème 1 : extractions BRUTES Glovo / SDM (fichiers séparés des outils) ──
+  // Classeur assemblé EXCLU : ses onglets bruts sont des annexes déjà intégrées.
+  const estGlovoBrut = ensemble.has('order id') && ensemble.has('phone number') &&
+    ensemble.has('order amount') && ensemble.has('status') &&
+    !ensemble.has('preuve') && !ensemble.has('conformite') && !ensemble.has('statut sdm');
+  const estSdmBrut = (ensemble.has('custphone') || ensemble.has('ordernumber')) &&
+    (ensemble.has('datecreated') || ensemble.has('store name') || ensemble.has('orderstatus'));
+  if (!assemblesPresent && (estGlovoBrut || estSdmBrut)) {
+    return {
+      nom, format: 'VL', nature: 'AJOUT', colonnes,
+      extraction: estGlovoBrut ? 'glovo' : 'sdm',
+      avertissement: estGlovoBrut
+        ? 'Extraction Glovo brute : seuls les retours (RETURNED_TO_VENDOR) sont importés — appariement SDM ensuite (page Appariement).'
+        : 'Extraction SDM : référentiel d’appariement Glovo ↔ SDM (page Appariement), jamais comptée comme retour.',
+    };
   }
   if (n === 'data glovo brut' || n === 'data sdm' || n === 'id reclamation' || n === 'feuil1' || n === 'feuil2') {
     return { nom, format: 'VL', nature: 'AJOUT', colonnes, ignorer: true, avertissement: 'Feuille annexe du classeur assemblé : déjà intégrée à l’onglet « DATA returned order ».' };
@@ -283,6 +304,7 @@ export function normaliserLigne(brute: Record<string, unknown>, feuille: Feuille
 
   // --- Americana : verdicts du fichier assemblé (onglet DATA returned order) ---
   const telephone = str(get('phone number'));
+  const glovoStatut = str(get('status'));
   const telBrut = telephone.replace(/\D/g, '');
   const telNet = telBrut.startsWith('212') ? telBrut.slice(3) : telBrut.startsWith('0') ? telBrut.slice(1) : telBrut;
   const preuve = str(get('Preuve'));
@@ -313,7 +335,7 @@ export function normaliserLigne(brute: Record<string, unknown>, feuille: Feuille
     tp_com_ci: str(get('TP_COM_CI', 'TP_COM')),
     raison: str(get('DESC_RSN_COM', 'Raison Du Débranchement', 'RSN_COM', 'DESC_RSN', 'reason')),
     paiement_pav: paiement,
-    statut: estRetour ? sdmStatut : normaliserStatut(statutBrut),
+    statut: estRetour ? (sdmStatut || glovoStatut) : normaliserStatut(statutBrut),
     ...(estRetour ? {
       preuve, conformite,
       motif_conformite: str(get('commentaire')),
