@@ -231,7 +231,12 @@ export default function AppariementPage() {
       </section>
 
       {snap.lignes.length === 0 ? (
-        <p className="g-empty">Aucun retour Glovo dans cette commande. <Link href="/admin/importation">Importez d’abord l’extraction Glovo</Link> (seuls les retours RETURNED_TO_VENDOR sont retenus).</p>
+        <p className="g-empty">
+          Aucun retour Glovo dans cette commande.
+          {snap.sdm.length > 0 && <> Le référentiel SDM est pourtant chargé ({fmt(snap.sdm.length)} commandes) : seule l’extraction Glovo manque.</>}
+          {' '}<Link href="/admin/importation">Importez le fichier dans Importation</Link> (feuilles Glovo + SDM cochées, période du mois) : l’aperçu doit annoncer les retours RETURNED_TO_VENDOR retenus, puis ils seront appariés ici.
+          {snap.sdm.length > 0 && <> Si ce fichier avait déjà été importé avant la correction du 26/12, <b>réimportez-le</b> : l’ancien import (données locales) ne contient pas les retours Glovo.</>}
+        </p>
       ) : snap.sdm.length === 0 ? (
         <section className="g-card g-glass g-rise">
           <div className="g-card-head"><div>

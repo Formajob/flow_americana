@@ -152,11 +152,32 @@ export default function ImportationPage() {
     return { total, parStatut };
   }, [pending, snap.params.statuts_exclus]);
 
-  const nbImport = pending
-    ? (filtreMois && pending.mois && comptesMois
-        ? comptesMois.dedans + comptesMois.inconnu
-        : pending.feuilles.filter((f) => f.coche && !f.detectee.ignorer).reduce((s2, f) => s2 + f.rows.length, 0))
-    : 0;
+  /** Nombre de lignes réellement importées (mêmes filtres que `importer`) :
+   *  extraction Glovo = retours RETURNED_TO_VENDOR uniquement, SDM = référentiel
+   *  (0 ligne). Évite d'annoncer des milliers de « lignes » pour 559 retours. */
+  const importPrevu = useMemo(() => {
+    const parFeuille: Record<string, number> = {};
+    let total = 0;
+    if (!pending) return { parFeuille, total };
+    const exclus = snap.params.statuts_exclus ?? ['ANNULEE', 'SAISIE', 'DIMINUTION'];
+    for (const f of pending.feuilles) {
+      if (f.detectee.ignorer || !f.coche) continue;
+      if (f.detectee.extraction === 'sdm') { parFeuille[f.nom] = 0; continue; }
+      let nFeuille = 0;
+      for (const row of f.rows) {
+        const n = normaliserLigne(row, f.detectee, 0, pending.mois);
+        if (n.ligne_total) continue;
+        if (n.statut && exclus.includes(n.statut)) continue;
+        if (f.detectee.extraction === 'glovo' && n.statut !== 'RETURNED_TO_VENDOR') continue;
+        if (filtreMois && pending.mois && n.mois_compl && n.mois_compl !== pending.mois) continue;
+        nFeuille++;
+      }
+      parFeuille[f.nom] = nFeuille;
+      total += nFeuille;
+    }
+    return { parFeuille, total };
+  }, [pending, filtreMois, snap.params.statuts_exclus]);
+  const nbImport = importPrevu.total;
 
   /** Étape 2 — importer les feuilles cochées après confirmation.
    * Les feuilles de référence (Price Plan, synthèse ou COM) sont ignorées :
@@ -355,6 +376,7 @@ export default function ImportationPage() {
           <div className="g-kicker"><i /> KFC · Americana</div>
           <h1>Importation</h1>
           <p className="g-lead">Importez ici l’extraction Glovo et/ou l’extraction SDM (feuilles détectées automatiquement, dans n’importe quel ordre) — tout se traite ensuite en Appariement, sans réimport.</p>
+          <p style={{ fontSize: 12, color: 'var(--g-muted, #6b7280)', marginTop: 4 }}>Moteur d’import v2 — les extractions Glovo/SDM sont reconnues même sans identifiants de commande (« order id »).</p>
         </div>
         <div className="g-tools">
           <Link className="g-btn" href="/admin/analyse">Passer à l&apos;Analyse</Link>
@@ -425,6 +447,14 @@ export default function ImportationPage() {
                   />
                   <span style={{ flex: 1 }}>
                     <b>{f.nom}</b> · {f.detectee.ignorer ? 'référence (non importée)' : f.detectee.nature} · {f.rows.length.toLocaleString('fr-FR')} ligne(s)
+                    {f.detectee.extraction === 'glovo' && !f.detectee.ignorer && (
+                      <span style={{ color: (importPrevu.parFeuille[f.nom] ?? 0) > 0 ? 'var(--g-ok, #15803d)' : 'var(--g-bad, #dc2626)', fontWeight: 700 }}>
+                        {' '}· {(importPrevu.parFeuille[f.nom] ?? 0).toLocaleString('fr-FR')} retour(s) RETURNED_TO_VENDOR importé(s)
+                      </span>
+                    )}
+                    {f.detectee.extraction === 'sdm' && !f.detectee.ignorer && (
+                      <span style={{ color: 'var(--g-ok, #15803d)' }}>{' '}· référentiel d’appariement (pas une ligne)</span>
+                    )}
                     {f.detectee.avertissement && (
                       <span style={{ color: 'var(--g-warn, #b45309)' }}> — {f.detectee.avertissement}</span>
                     )}

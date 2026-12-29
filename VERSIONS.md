@@ -35,3 +35,18 @@ git push origin main
 
 (Repo : https://github.com/Formajob/flow_americana.git — si push refusé :
 `git pull origin main --rebase` puis `git push origin main`.)
+
+## 2026-12-26 — Diagnostic « 0 retour Glovo » (fichier Drive « data decembre.xlsx »)
+
+- Reproduction fidèle (SheetJS du projet + moteur actuel) sur le fichier Drive
+  exact : feuilles « Data glovo brut » (8 156) et « Data SDM » (8 869)
+  détectées, **559 retours** importés (2 retours du 30/11 hors mois 2026-12),
+  appariement 368 certaine / 30 probable / 88 douteuse / 73 introuvable.
+- Conclusion : le « 0 » venait d'un import fait avec la version précédente
+  (avant la détection Glovo sans « order id ») ; les données locales de cet
+  import ne contiennent pas les lignes Glovo → réimport nécessaire.
+- Correctifs d'ergonomie (même livraison) : aperçu d'import par feuille avec
+  le nombre réel de retours retenus (« 559 retour(s) RETURNED_TO_VENDOR
+  importé(s) »), bouton d'import au nombre réel (plus 17 025 « lignes »),
+  message guidé sur Appariement quand le SDM est chargé sans retours Glovo,
+  repère « Moteur d'import v2 » en page Importation.
