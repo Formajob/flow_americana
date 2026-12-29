@@ -14,11 +14,12 @@
 
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
-import { getPavaState, subscribePava, setExtractionSdm, corrigerLignesBulk, type CorrectionLigne, type PavaLigne } from '@/lib/pava-store';
+import { getPavaState, subscribePava, setExtractionSdm, addImportedFile, corrigerLignesBulk, type CorrectionLigne, type ImportedFile, type PavaLigne } from '@/lib/pava-store';
 import {
   indexerSdm, indexerSdmParJour, classerAppariement, rechercherSdmParTelephone, lignesSdmDepuisExcel,
   telephone9, joursDepuisISO, methodeDepuisJours, type CandidatSdm,
 } from '@/lib/pava/appariement';
+import { detecterFeuille, normaliserLigne, ligneDepuisRow } from '@/lib/pava/normalize';
 import CarteChargement from '@/components/pava/CarteChargement';
 import type { SdmRow } from '@/lib/pava/types';
 
@@ -62,8 +63,14 @@ export default function AppariementPage() {
   const pageAffichee = Math.min(page, nbPages);
   const visibles = aTrancher.slice((pageAffichee - 1) * PAR_PAGE, pageAffichee * PAR_PAGE);
 
-  /** Import de l'extraction SDM brute depuis cette page (fichier des outils Americana). */
-  const onSdmFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  /**
+   * Import d'un fichier d'extractions (Glovo et/ou SDM) DEPUIS cette page :
+   * les retours Glovo (RETURNED_TO_VENDOR) sont ajoutés à la commande active
+   * (dédoublonnage téléphone + date + montant), le référentiel SDM est
+   * enregistré pour l'appariement. Même résultat qu'un import depuis la page
+   * Importation, sans changer de commande.
+   */
+  const onFichierExtrait = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (!f) return;
     setChargement(true);
@@ -72,13 +79,19 @@ export default function AppariementPage() {
       const XLSX = await import('xlsx');
       const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
       let rowsSdm: SdmRow[] = [];
+      const nouvelles: PavaLigne[] = [];
+      const feuillesImportees: string[] = [];
+      const cleLigne = (tel: string, date: string, montant: number) => `${telephone9(tel)}|${date || ''}|${montant}`;
+      const clesExistantes = new Set(snap.lignes.map((l) => cleLigne(l.meta?.telephone || '', l.meta?.date_compl || '', l.montantOrigine ?? -1)));
+      let doublons = 0;
+      let horsMois = 0;
       for (const nomFeuille of wb.SheetNames) {
         const brut = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[nomFeuille], { header: 1, defval: '' });
         if (brut.length === 0) continue;
         let idxEntete = -1;
         for (let i = 0; i < Math.min(brut.length, 15); i++) {
           const cellules = brut[i].map((c) => String(c ?? '').toLowerCase().trim());
-          if (cellules.includes('custphone') || cellules.includes('ordernumber')) { idxEntete = i; break; }
+          if (cellules.includes('custphone') || cellules.includes('ordernumber') || cellules.includes('phone number') || cellules.includes('order amount')) { idxEntete = i; break; }
         }
         if (idxEntete < 0) continue;
         const entetes = brut[idxEntete].map((c, j) => String(c ?? '').trim() || `col_${j}`);
@@ -88,15 +101,56 @@ export default function AppariementPage() {
           if (!r.some((c) => String(c ?? '').trim() !== '')) continue;
           rows.push(Object.fromEntries(entetes.map((h, j) => [h, r[j] ?? ''])));
         }
-        rowsSdm = lignesSdmDepuisExcel(rows);
-        if (rowsSdm.length > 0) break;
+        if (rows.length === 0) continue;
+        const detectee = detecterFeuille(nomFeuille, entetes, rows.slice(0, 50), f.name, false);
+        if (detectee.extraction === 'sdm') {
+          const r2 = lignesSdmDepuisExcel(rows);
+          if (r2.length > 0) { rowsSdm = r2; feuillesImportees.push(`${nomFeuille} (SDM)`); }
+          continue;
+        }
+        if (detectee.extraction === 'glovo') {
+          const norms = rows.map((row, i) => normaliserLigne(row, detectee, idxEntete + 2 + i, snap.mois || ''));
+          const comptes = new Map<string, number>();
+          for (const n of norms) if (n.mois_compl) comptes.set(n.mois_compl, (comptes.get(n.mois_compl) || 0) + 1);
+          const moisMaj = [...comptes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || snap.mois || '';
+          const marqueur = Date.now();
+          let compteur = 1;
+          let ajouteesFeuille = 0;
+          for (const n of norms) {
+            if (n.ligne_total || n.statut !== 'RETURNED_TO_VENDOR') continue;
+            if (moisMaj && n.mois_compl && n.mois_compl !== moisMaj) { horsMois++; continue; }
+            const cle = cleLigne(n.telephone || '', n.date_compl || '', n.paiement_pav ?? -1);
+            // Dédoublonnage UNIQUEMENT contre les lignes déjà en commande :
+            // deux retours distincts du même fichier peuvent partager
+            // téléphone + date + montant (même client, deux commandes le
+            // même jour) et doivent tous être importés.
+            if (clesExistantes.has(cle)) { doublons++; continue; }
+            const id = `APP-${marqueur}-${String(compteur++).padStart(4, '0')}`;
+            nouvelles.push(ligneDepuisRow(n, id, n.paiement_pav ?? undefined));
+            ajouteesFeuille++;
+          }
+          if (ajouteesFeuille > 0) feuillesImportees.push(`${nomFeuille} (Glovo retours)`);
+        }
       }
-      if (rowsSdm.length === 0) {
-        setMessage('Aucune commande SDM reconnue dans ce fichier (colonnes CustPhone / DateCreated attendues).');
+      if (nouvelles.length > 0) {
+        const fichier: ImportedFile = {
+          id: `f-${Date.now()}`, nom: f.name, date: new Date().toLocaleString('fr-FR'),
+          feuilles: feuillesImportees, nbLignes: nouvelles.length, mois: snap.mois || '',
+        };
+        await addImportedFile(fichier, nouvelles);
+      }
+      if (rowsSdm.length > 0) await setExtractionSdm(rowsSdm);
+      setPage(1);
+      if (nouvelles.length === 0 && rowsSdm.length === 0) {
+        setMessage('Aucune extraction Glovo (retours) ni SDM reconnue dans ce fichier. Choisissez le fichier des outils (feuilles Glovo / SDM), ou passez par la page Importation.');
       } else {
-        await setExtractionSdm(rowsSdm);
-        setPage(1);
-        setMessage(`Extraction SDM enregistrée : ${fmt(rowsSdm.length)} commandes. Lancez l'appariement automatique, puis tranchez les cas douteux.`);
+        setMessage(
+          (nouvelles.length > 0 ? `${fmt(nouvelles.length)} retour(s) Glovo importé(s) dans la commande « ${snap.nomCommande} ». ` : '')
+          + (rowsSdm.length > 0 ? `Extraction SDM enregistrée : ${fmt(rowsSdm.length)} commandes. ` : '')
+          + (doublons > 0 ? `${fmt(doublons)} doublon(s) ignoré(s). ` : '')
+          + (horsMois > 0 ? `${fmt(horsMois)} retour(s) d'un autre mois ignoré(s) (importez-les via Importation). ` : '')
+          + 'Lancez l’appariement automatique ci-dessous, puis tranchez les cas douteux.',
+        );
       }
     } catch {
       setMessage('Format de fichier non reconnu (.xlsx, .xls, .csv).');
@@ -213,8 +267,8 @@ export default function AppariementPage() {
         </div>
         <div className="g-tools">
           <label className="g-btn g-btn--ghost" style={{ cursor: 'pointer' }}>
-            {chargement ? 'Import…' : 'Importer l’extraction SDM'}
-            <input type="file" accept=".xlsx,.xls,.csv" hidden onChange={(e) => { void onSdmFile(e); }} />
+            {chargement ? 'Import…' : 'Importer le fichier (Glovo + SDM)'}
+            <input type="file" accept=".xlsx,.xls,.csv" hidden onChange={(e) => { void onFichierExtrait(e); }} />
           </label>
           <Link className="g-btn" href="/admin/preuves">Passer aux Preuves</Link>
         </div>
@@ -231,12 +285,18 @@ export default function AppariementPage() {
       </section>
 
       {snap.lignes.length === 0 ? (
-        <p className="g-empty">
-          Aucun retour Glovo dans cette commande.
-          {snap.sdm.length > 0 && <> Le référentiel SDM est pourtant chargé ({fmt(snap.sdm.length)} commandes) : seule l’extraction Glovo manque.</>}
-          {' '}<Link href="/admin/importation">Importez le fichier dans Importation</Link> (feuilles Glovo + SDM cochées, période du mois) : l’aperçu doit annoncer les retours RETURNED_TO_VENDOR retenus, puis ils seront appariés ici.
-          {snap.sdm.length > 0 && <> Si ce fichier avait déjà été importé avant la correction du 26/12, <b>réimportez-le</b> : l’ancien import (données locales) ne contient pas les retours Glovo.</>}
-        </p>
+        <div className="g-card g-glass g-rise" style={{ padding: 16 }}>
+          <p className="g-empty" style={{ marginTop: 0 }}>
+            Aucun retour Glovo dans cette commande.
+            {snap.sdm.length > 0 && <> Le référentiel SDM est pourtant chargé ({fmt(snap.sdm.length)} commandes) : seule l’extraction Glovo manque.</>}
+            {' '}Importez le fichier des outils ci-dessous (feuilles Glovo + SDM) : les retours RETURNED_TO_VENDOR seront ajoutés à cette commande et appariés ici — ou <Link href="/admin/importation">passez par Importation</Link> (avec aperçu « retours retenus » avant confirmation).
+            {snap.sdm.length > 0 && <> Si ce fichier avait déjà été importé avant la correction du 26/12, <b>réimportez-le</b> : l’ancien import (données locales) ne contient pas les retours Glovo.</>}
+          </p>
+          <label className="g-btn" style={{ cursor: 'pointer', display: 'inline-block', marginTop: 10 }}>
+            {chargement ? 'Import…' : 'Importer le fichier Glovo + SDM ici'}
+            <input type="file" accept=".xlsx,.xls,.csv" hidden onChange={(e) => { void onFichierExtrait(e); }} />
+          </label>
+        </div>
       ) : snap.sdm.length === 0 ? (
         <section className="g-card g-glass g-rise">
           <div className="g-card-head"><div>

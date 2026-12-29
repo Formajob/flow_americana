@@ -50,3 +50,7 @@ git push origin main
   importé(s) »), bouton d'import au nombre réel (plus 17 025 « lignes »),
   message guidé sur Appariement quand le SDM est chargé sans retours Glovo,
   repère « Moteur d'import v2 » en page Importation.
+- Bouton de la page Appariement étendu (« Importer le fichier (Glovo + SDM) »
+  + bouton dans le bloc vide) : importe les retours Glovo dans la commande
+  active (dédoublonnage contre les lignes existantes uniquement) en plus du
+  référentiel SDM ; testé sur le fichier Drive : 559 retours, réimport = 0.
