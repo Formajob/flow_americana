@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import Sidebar from './Sidebar';
 import BarreChargement from '../pava/BarreChargement';
+import CarteChargement from '../pava/CarteChargement';
 import { AMERICANA_MENU, AMERICANA_SPACE_LABEL } from '@/lib/pava-menu';
 import { getPavaState, subscribePava, EST_MODE_DB } from '@/lib/pava-store';
 import { TITRE_ROLE } from '@/lib/pava-users';
@@ -24,7 +25,9 @@ export default function RoleLayout({ children }: { children?: ReactNode }) {
   const snap = useSyncExternalStore(subscribePava, getPavaState, getPavaState);
 
   const nom = 'Americana';
-  const meta = `${TITRE_ROLE[snap.role]} · KFC`;
+  // Avant montage, le serveur ne connaît pas le rôle local : valeur par défaut
+  // identique des deux côtés (évite les mismatches d'hydratation).
+  const meta = `${TITRE_ROLE[monte ? snap.role : 'admin']} · KFC`;
 
   return (
     <div className="g-app">
@@ -46,7 +49,12 @@ export default function RoleLayout({ children }: { children?: ReactNode }) {
           </div>
         )}
         <BarreChargement />
-        {children}
+        {/* Les pages lisent le store (localStorage) : le serveur rend la démo.
+            On n'affiche les enfants qu'après le montage client — serveur et
+            navigateur rendent alors le même chargement, zéro mismatch. */}
+        {monte ? children : (
+          <CarteChargement titre="Chargement de Flow Americana…" texte="Vos commandes locales se chargent dans le navigateur." />
+        )}
       </main>
     </div>
   );

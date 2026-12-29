@@ -19,3 +19,19 @@ pages Appariement/Preuves) est **archivée**, pas active :
 
 Pour y revenir : extraire cette archive **par-dessus ce même dossier**
 (écrasement), puis `npm run dev`. Aucun second dossier projet à maintenir.
+
+## Push GitHub (à donner avec chaque zip)
+
+Quand un zip de modification est livré, joindre ces commandes (PowerShell,
+dans le dossier du projet, après extraction du zip par-dessus) :
+
+```powershell
+cd C:\Users\User18\Desktop\flow-americana
+git status
+git add -A
+git commit -m "<resume des modifications du zip>"
+git push origin main
+```
+
+(Repo : https://github.com/Formajob/flow_americana.git — si push refusé :
+`git pull origin main --rebase` puis `git push origin main`.)

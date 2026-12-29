@@ -67,11 +67,15 @@ export function detecterFeuille(
   }
   // ── Problème 1 : extractions BRUTES Glovo / SDM (fichiers séparés des outils) ──
   // Classeur assemblé EXCLU : ses onglets bruts sont des annexes déjà intégrées.
-  const estGlovoBrut = ensemble.has('order id') && ensemble.has('phone number') &&
-    ensemble.has('order amount') && ensemble.has('status') &&
+  // `order id` volontairement NON requis : un export anonymisé/test sans les
+  // identifiants de commandes doit rester détectable (l'appariement ne dépend
+  // que du téléphone + des dates).
+  const estGlovoBrut = ensemble.has('phone number') && ensemble.has('order amount') && ensemble.has('status') &&
+    (ensemble.has('order id') || ensemble.has('outlet name') || ensemble.has('created at') || n.includes('glovo')) &&
     !ensemble.has('preuve') && !ensemble.has('conformite') && !ensemble.has('statut sdm');
-  const estSdmBrut = (ensemble.has('custphone') || ensemble.has('ordernumber')) &&
-    (ensemble.has('datecreated') || ensemble.has('store name') || ensemble.has('orderstatus'));
+  const estSdmBrut = ((ensemble.has('custphone') || ensemble.has('ordernumber')) &&
+    (ensemble.has('datecreated') || ensemble.has('store name') || ensemble.has('orderstatus')))
+    || (n.includes('sdm') && ensemble.has('custphone'));
   if (!assemblesPresent && (estGlovoBrut || estSdmBrut)) {
     return {
       nom, format: 'VL', nature: 'AJOUT', colonnes,
@@ -254,6 +258,9 @@ export function dateIso(v: unknown): string | null {
   if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
   const us = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
   if (us) return `${us[3]}-${pad(Number(us[1]))}-${pad(Number(us[2]))}`;
+  // Format Glovo « 01-12-2026 00:08 Africa/Casablanca » (jj-mm-aaaa)
+  const fr = s.match(/^(\d{1,2})-(\d{1,2})-(\d{4})/);
+  if (fr) return `${fr[3]}-${pad(Number(fr[2]))}-${pad(Number(fr[1]))}`;
   return null;
 }
 
@@ -310,7 +317,7 @@ export function normaliserLigne(brute: Record<string, unknown>, feuille: Feuille
   const preuve = str(get('Preuve'));
   const conformite = str(get('conformite'));
   const sdmStatut = str(get('Statut SDM (recherche élargie)', 'statut SDM'));
-  const estRetour = Boolean(preuve || conformite || sdmStatut || get('order id'));
+  const estRetour = Boolean(preuve || conformite || sdmStatut || get('order id') || telephone || glovoStatut);
   const familleRetour = preuve === 'Indispo' ? 'PREUVE' : conformite === 'No' ? 'CONFORMITE' : sdmStatut === 'Introuvable' ? 'SDM' : 'RETOUR';
 
   return {
